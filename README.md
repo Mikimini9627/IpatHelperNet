@@ -18,8 +18,8 @@ JRA I-PAT（インターネット投票）への馬券購入・入出金・購�
   - 認証: [Login](#login--ログイン) / [Logout](#logout--ログアウト)
   - 入出金: [Deposit](#deposit--入金) / [Withdraw](#withdraw--出金) / [SetAutoDepositFlag](#setautodepositflag--自動入金設定) / [失敗したときの調べ方](#入出金が失敗したときの調べ方)
   - 購入: [GetBetInstance](#getbetinstance--馬券購入情報の構築) / [Bet](#bet--馬券購入) / [GetBetInstanceWin5 / BetWin5](#getbetinstancewin5--betwin5--win5-購入) / [BetWin5Auto](#betwin5auto--win5-のセレクト--ランダム購入)
-  - 情報取得: [GetPurchaseData](#getpurchasedata--購入履歴取得) / [GetOdds](#getodds--オッズ取得) / [GetRaceCard](#getracecard--出馬表取得) / [GetKaisaiList](#getkaisailist--開催場一覧取得) / [GetNotice](#getnotice--お知らせ取得)
-  - ログ: [SetLogCallback](#setlogcallback--ログの取得)
+  - 情報取得: [GetPurchaseData](#getpurchasedata--購入履歴取得) / [GetPurchaseSummary](#getpurchasesummary--残高だけの取得) / [GetReceiptNumbers](#getreceiptnumbers--受付番号の取得) / [GetOdds](#getodds--オッズ取得) / [GetRaceCard](#getracecard--出馬表取得) / [GetKaisaiList](#getkaisailist--開催場一覧取得) / [GetNotice](#getnotice--お知らせ取得)
+  - 失敗の調査: [GetLastResult](#getlastresult--直前の結果の詳細) / [SetLogCallback](#setlogcallback--ログの取得)
 - [買い目文字列の書式](#買い目文字列の書式)
 - [購入明細の読み方](#購入明細の読み方) — **`horseNo[]` を読む前に必ず参照してください**
 - [列挙型](#列挙型) / [定数](#定数)
@@ -90,7 +90,7 @@ if ((ret & (uint)IpatHelper.RETURN_VALUE.SUCCESS) == 0)
 // 2. 馬券購入情報を構築（東京 11R、単勝 1番、100円）
 ret = IpatHelper.GetBetInstance(
     IpatHelper.Kaisai.TOKYO, raceNo: 11,
-    kaisaibi: new DateTime(2025, 5, 25),
+    kaisaibi: DateTime.Today,   // 開催日（前日〜6日後だけを指定できる）
     IpatHelper.Houshiki.NORMAL, IpatHelper.Shikibetsu.WIN,
     kingaku: 100, kaime: "1",
     out IpatHelper.ST_BET_DATA betData);
@@ -146,6 +146,9 @@ if ((ret & (uint)IpatHelper.RETURN_VALUE.FAILED_OUT_OF_SERVICE) != 0)
 
 > 中央・地方のどちらか一方でも成功すれば `SUCCESS` が立ちます。失敗した系統のみ購入できません。
 
+- **片方の会場だけログインできている状態で、同じ認証情報を指定してもう一度呼ぶと、ログインできていない会場だけにログインします。** 中央だけログインした後、地方の受付時間になってから地方を追加するときに使えます。この場合の `SUCCESS` は「今回試した会場へのログインに成功した」ことを表し、失敗してもログイン済みの会場はそのまま使えます。
+- 両方ともログイン済みの場合と、ログイン中に別の認証情報を指定した場合は `UNSUCCESS` を返します（先に `Logout` してください）。
+
 > **`FAILED_OUT_OF_SERVICE`（サービス時間外）** は `Login` でのみ立ち、`FAILED_CHUOU` / `FAILED_CHIHOU` と**併せて**立ちます。
 > 最も多い原因は投票受付時間外で、**特に地方競馬は営業時間外に必ずこの状態になります**（不具合ではありません）。
 > メンテナンス中も同じ状態になるため両者は区別できません。
@@ -187,7 +190,7 @@ uint ret = IpatHelper.Deposit(10000);  // 10,000円 入金
 
 - 入金額は **100円以上かつ100円単位**で指定してください。条件を満たさない場合は `UNSUCCESS` が返ります（上限はライブラリ側では設けていません。実際の上限は登録口座・金融機関側の条件に従います）。
 - 入金指示の完了後、**入金額が残高へ加算されたことを確認できるまで待機**し、反映を確認できた場合のみ成功を返します。待機時間の上限は `SetAutoDepositFlag` の `confirmTimeout`（既定 10,000ms）です。
-- **`retryCount` が適用されるのは入金実行前の準備段階だけです。** 入金実行そのものは、応答を受信できなかった場合でもサーバ側で成立している可能性があるため**再送しません**（二重入金の防止）。この場合は残高への反映で成否を判定します。
+- **`retryCount` が適用されるのは入金実行前の準備段階だけです。** 入金実行そのものは、応答を受信できなかった場合でもサーバ側で成立している可能性があるため**再送しません**（二重入金の防止）。この場合は残高への反映で成否を判定し、確認できなければ `RESULT_UNKNOWN` を立てて失敗を返します。**`RESULT_UNKNOWN` が立っているときは、残高を確認するまで再実行しないでください。**
 - **即PAT（ネットバンク）会員専用です。** A-PAT 会員は入金 URL が存在しないため `UNSUCCESS` を返します。
 - **登録口座が PayPay（コード決済アプリ）の場合は利用できません。** 通信を行わず `UNSUCCESS` を返します。入金は PayPay アプリ側で操作してください。
   > **PayPay*銀行*は従来どおり利用できます。** 拒否されるのは PayPay*アプリ*を登録口座にしている会員だけです（両者は別物です）。
@@ -207,7 +210,7 @@ uint ret = IpatHelper.Withdraw();
 ```
 
 - 出金指示の完了後、**残高が 0 になったことを確認できるまで待機**し、反映を確認できた場合のみ成功を返します。
-- `retryCount` の適用範囲は `Deposit` と同じで、**出金の実行そのものは再送しません**（二重出金の防止）。
+- `retryCount` の適用範囲は `Deposit` と同じで、**成立したかどうか分からないまま出金の実行を再送することはありません**（二重出金の防止）。結果を確認できなければ `RESULT_UNKNOWN` が立ちます。
 - `Deposit` と同じく**即PAT（ネットバンク）会員専用**で、**登録口座が PayPay（コード決済アプリ）の場合は `UNSUCCESS`** を返します。
 
 ---
@@ -251,7 +254,7 @@ IpatHelper.SetAutoDepositFlag(true, 5000, 15000);
 IpatHelper.SetAutoDepositFlag(false);
 ```
 
-- 入金後、残高への反映を最大 `confirmTimeout` ミリ秒待機します。タイムアウトした場合は購入を中止します。
+- 入金後、残高への反映を最大 `confirmTimeout` ミリ秒待機します。タイムアウトした場合は購入を中止し、`RESULT_UNKNOWN` を立てます（入金が後から反映される可能性があるためです）。同じ `Bet` に含まれる残りの会場の購入も行いません。
 - 入金しても残高が購入金額に満たない場合は、入金を行わず `UNSUCCESS` を返します。
 - 自動入金は `Deposit` と同じ経路を使うため、**即PAT（ネットバンク）会員専用**という制約もそのまま当てはまります。
 
@@ -274,7 +277,7 @@ static uint GetBetInstance(
 |---|---|
 | `place` | 開催場（`Kaisai` 列挙値）。未定義の値は `UNSUCCESS` |
 | `raceNo` | レース番号（**1〜14**）。範囲外は `UNSUCCESS` |
-| `kaisaibi` | 開催日（`DateTime`） |
+| `kaisaibi` | 開催日（`DateTime`）。**日本時間の前日〜6日後だけ**を指定できます。範囲外は `UNSUCCESS` |
 | `houshiki` | 方式（`Houshiki` 列挙値） |
 | `shikibetsu` | 式別（`Shikibetsu` 列挙値） |
 | `kingaku` | 1点あたりの購入金額（100円以上 `MAX_TOTAL_AMOUNT_PER_SEND` 円以下、100円単位） |
@@ -285,7 +288,7 @@ static uint GetBetInstance(
 // 東京 11R、三連単フォーメーション、1,2 → 3 → 4,5、200円
 uint ret = IpatHelper.GetBetInstance(
     IpatHelper.Kaisai.TOKYO, 11,
-    new DateTime(2025, 5, 25),
+    DateTime.Today,
     IpatHelper.Houshiki.FORMATION, IpatHelper.Shikibetsu.TRIFECTA,
     200, "1,2-3-4,5",
     out IpatHelper.ST_BET_DATA betData);
@@ -294,6 +297,7 @@ Console.WriteLine($"合計 {betData.totalAmount} 円");   // 4点 × 200円 = 80
 ```
 
 - 合計購入金額は `betData.totalAmount` に自動計算されて格納されます。
+- **開催日に離れた日付は指定できません。** 投票で送られるのは日付ではなく曜日だけのため、そのまま通すと「同じ曜日の別の開催」の馬券を購入してしまうからです。
 - **1回の送信あたりの合計購入金額は 1,000,000円（`MAX_TOTAL_AMOUNT_PER_SEND`）が上限**です。1点でもこの上限が効くため、1点あたりの金額の上限もこの値になります。
 - 馬番は **1〜18**（海外開催は **1〜24**）で指定してください。**範囲外の馬番が含まれる場合は、その馬番を無視するのではなく `UNSUCCESS` を返します**（指定より少ない点数で購入されるのを防ぐため）。
 - **海外開催では枠連（`BRACKETQUINELLA`）を購入できません**（枠の概念が無いため）。指定すると `UNSUCCESS` になります。
@@ -321,16 +325,19 @@ static uint Bet(List<ST_BET_DATA> betDataList, ushort waitMiliSeconds = DEFAULT_
 - 購入前に残高と購入可能件数を確認します。自動入金が有効な場合は残高不足時に自動入金します。
 - 手で組み立てた `ST_BET_DATA` も受け取れるよう、レース番号（1〜14）と曜日（1〜7）を送信前に再検証します。範囲外の値は `UNSUCCESS` になります。
 - 応援馬券（`WINPLACE`）は送信時に**単勝と複勝の2点へ展開**されます。件数・金額の上限は展開後の値で判定されます。
+- **途中で失敗した場合、それまでに購入した分は取り消されません。** この場合は `PARTIALLY_PURCHASED` が立ちます。購入済みの件数と金額は [`GetLastResult`](#getlastresult--直前の結果の詳細) で確認できます。
+- 購入の確定を送信した後に応答を得られなかった場合は `RESULT_UNKNOWN` が立ちます。購入が成立している可能性があるため、**購入履歴を確認するまで再実行しないでください**（「[失敗したときに再実行してよいか](#失敗したときに再実行してよいか)」参照）。
 
 ```csharp
 // 単一購入
 IpatHelper.Bet(new() { betData });
 
 // 複数まとめて購入
+var kaisaibi = DateTime.Today;   // 開催日
 var bets = new List<IpatHelper.ST_BET_DATA>();
-IpatHelper.GetBetInstance(IpatHelper.Kaisai.TOKYO,    11, new DateTime(2025, 5, 25), IpatHelper.Houshiki.NORMAL, IpatHelper.Shikibetsu.WIN,      100, "1",     out var b0);
-IpatHelper.GetBetInstance(IpatHelper.Kaisai.NAKAYAMA,  9, new DateTime(2025, 5, 25), IpatHelper.Houshiki.BOX,    IpatHelper.Shikibetsu.TRIFECTA, 100, "1,3,5", out var b1);
-IpatHelper.GetBetInstance(IpatHelper.Kaisai.OI,        7, new DateTime(2025, 5, 25), IpatHelper.Houshiki.NORMAL, IpatHelper.Shikibetsu.WIN,      100, "2",     out var b2);
+IpatHelper.GetBetInstance(IpatHelper.Kaisai.TOKYO,    11, kaisaibi, IpatHelper.Houshiki.NORMAL, IpatHelper.Shikibetsu.WIN,      100, "1",     out var b0);
+IpatHelper.GetBetInstance(IpatHelper.Kaisai.NAKAYAMA,  9, kaisaibi, IpatHelper.Houshiki.BOX,    IpatHelper.Shikibetsu.TRIFECTA, 100, "1,3,5", out var b1);
+IpatHelper.GetBetInstance(IpatHelper.Kaisai.OI,        7, kaisaibi, IpatHelper.Houshiki.NORMAL, IpatHelper.Shikibetsu.WIN,      100, "2",     out var b2);
 bets.Add(b0); bets.Add(b1); bets.Add(b2);
 
 IpatHelper.Bet(bets);
@@ -350,7 +357,7 @@ static uint BetWin5(ST_BET_DATA_WIN5 betData, ushort waitMiliSeconds = DEFAULT_B
 ```csharp
 // 5レース分の買い目（各レースをハイフン区切り、複数頭はカンマ区切り）
 uint ret = IpatHelper.GetBetInstanceWin5(
-    100, new DateTime(2025, 5, 25),
+    100, DateTime.Today,
     "1,2-3-4,5-2,6-1",
     out IpatHelper.ST_BET_DATA_WIN5 win5Data);
 
@@ -361,7 +368,9 @@ if ((ret & 1) == 1)
 ```
 
 - 金額の上限は `GetBetInstance` と同じ **1,000,000円**です。馬番は 1〜18 で指定してください。
-- 1回の購入上限（50組み合わせ）を超える場合は自動的に分割送信します。`waitMiliSeconds` は `Bet` と同じく**分割送信の間隔**です。
+- 買い目は**ちょうど 5 レース分**でなければなりません。過不足がある場合は `UNSUCCESS` を返します。
+- 開催日の範囲も `GetBetInstance` と同じ（日本時間の前日〜6日後）です。
+- 1回の購入上限（50組み合わせ）を超える場合は自動的に分割送信します。`waitMiliSeconds` は `Bet` と同じく**分割送信の間隔**です。途中で失敗した場合の扱いも `Bet` と同じです（`PARTIALLY_PURCHASED` / `RESULT_UNKNOWN`）。
 - `GetBetInstanceWin5` も `GetBetInstance` と同じく通信を行いません。
 
 ---
@@ -381,10 +390,10 @@ static uint BetWin5Auto(Win5AutoMode mode, string axisUmaban, uint betCount, uin
 
 ```csharp
 // ランダムで 10 点 × 100円
-uint ret = IpatHelper.BetWin5Auto(IpatHelper.Win5AutoMode.Random, null, 10, 100, new DateTime(2026, 8, 9));
+uint ret = IpatHelper.BetWin5Auto(IpatHelper.Win5AutoMode.Random, null, 10, 100, DateTime.Today);
 
 // セレクト: 1R の軸だけ決めて 20 点 × 100円
-ret = IpatHelper.BetWin5Auto(IpatHelper.Win5AutoMode.Select, "6,0,0,0,0", 20, 100, new DateTime(2026, 8, 9));
+ret = IpatHelper.BetWin5Auto(IpatHelper.Win5AutoMode.Select, "6,0,0,0,0", 20, 100, DateTime.Today);
 ```
 
 - **生成された買い目はそのまま購入されます。** 内容を事前に確認する手段はないため、呼び出す前に必ず利用者の確認を取ってください。
@@ -397,6 +406,7 @@ ret = IpatHelper.BetWin5Auto(IpatHelper.Win5AutoMode.Select, "6,0,0,0,0", 20, 10
 
 - 点数の上限は 50 点（`MAX_WIN5_AUTO_BET_COUNT`）です。分割送信は行いません。
 - 合計金額は生成された買い目から算出され、1,000,000 円（`MAX_TOTAL_AMOUNT_PER_SEND`）を超える場合は送信せずに `UNSUCCESS` を返します。
+- 開催日の範囲は `GetBetInstance` と同じ（日本時間の前日〜6日後）です。
 - WIN5 は中央競馬のみ対応です。
 
 ---
@@ -427,6 +437,10 @@ if ((ret & 1) == 1)
     // 履歴の欠けを検出したい場合は、SUCCESS と同時に立つ失敗フラグも見る
     if ((ret & (uint)IpatHelper.RETURN_VALUE.FAILED_CHUOU) != 0)  Console.WriteLine("※中央の履歴が欠けています");
     if ((ret & (uint)IpatHelper.RETURN_VALUE.FAILED_CHIHOU) != 0) Console.WriteLine("※地方の履歴が欠けています");
+
+    // 一部の受付だけ明細を取得できなかった場合はこちらが立つ
+    const uint incomplete = (uint)(IpatHelper.RETURN_VALUE.FAILED_COMMUNICATE_CHUOU | IpatHelper.RETURN_VALUE.FAILED_COMMUNICATE_CHIHOU);
+    if ((ret & incomplete) != 0) Console.WriteLine("※取得できていない受付があります");
 }
 ```
 
@@ -441,10 +455,75 @@ if ((ret & 1) == 1)
 | 海外の馬券 | 中央の履歴に含まれます（明細の `betFlag` が `BET_FLAG.INTERNATIONAL`） |
 
 - **片方の会場だけ取得に失敗した場合は、取得できた分を返したうえで** `FAILED_CHUOU` / `FAILED_CHIHOU` を立てます。この場合 `SUCCESS` と**同時に**立つため、履歴の欠けを検出したいときはこれらのフラグも確認してください。両方失敗した場合のみ `SUCCESS` は立ちません。
+- **一部の受付だけ明細を取得できなかった場合**は、取得できた分を返したうえで `FAILED_COMMUNICATE_CHUOU` / `FAILED_COMMUNICATE_CHIHOU` を `SUCCESS` と同時に立てます。取得できなかった受付も件数に含まれ、[解析できなかった明細](#解析できなかった明細)が 1 件だけ入ります（この受付の金額は 0 になります）。
+- `receiptNo` は 1 バイトのため、**256 以上の受付番号は 0 になります**。正確な番号が必要な場合は [`GetReceiptNumbers`](#getreceiptnumbers--受付番号の取得) を使ってください。
+- 残高だけが必要な場合は、明細を取得しない [`GetPurchaseSummary`](#getpurchasesummary--残高だけの取得) の方が速く終わります。
 - 受付時刻を読み取れなかった受付は、その受付を捨てるのではなく `hour` / `minute` が `0` のまま返されます。金額・明細は正常です。
 
 > 明細（`ST_TICKET_DATA_DETAIL`）から買い目を復元する方法は「[購入明細の読み方](#購入明細の読み方)」を参照してください。
 > **列を機械的に `-` で連結すると誤った買い目になります。**
+
+---
+
+### GetPurchaseSummary — 残高だけの取得
+
+残高・購入可能件数・当日/累計の購入額と払戻額だけを取得します。
+`GetPurchaseData` と違い馬券の明細を取得しないため、購入件数に関わらず短時間で終わります。
+
+```csharp
+static uint GetPurchaseSummary(out ST_PURCHASE_DATA purchaseData)
+```
+
+```csharp
+if ((IpatHelper.GetPurchaseSummary(out var summary) & 1) == 1)
+{
+    Console.WriteLine($"残高: {summary.balance} 円");
+}
+```
+
+- `ticketCount` は 0、`ticketData` は空配列になります。
+
+---
+
+### GetReceiptNumbers — 受付番号の取得
+
+直前の `GetPurchaseData` の受付番号を取得します。通信は行いません。
+
+```csharp
+static uint GetReceiptNumbers(out uint[] receiptNumbers)
+```
+
+```csharp
+IpatHelper.GetPurchaseData(out var data);
+IpatHelper.GetReceiptNumbers(out uint[] numbers);   // numbers[i] が data.ticketData[i] の受付番号
+```
+
+- `ST_TICKET_DATA.receiptNo` では表せない **256 以上の受付番号**も取得できます。
+- `GetPurchaseData` をまだ呼んでいない場合と失敗した場合は空配列になります。
+
+---
+
+### GetLastResult — 直前の結果の詳細
+
+直前に呼び出した API の詳しい結果を取得します。通信は行いません。
+
+```csharp
+static uint GetLastResult(out ST_LAST_RESULT lastResult)
+```
+
+`ST_LAST_RESULT` は `chuou`（中央競馬。WIN5 を含む）・`chihou`（地方競馬）・`international`（海外競馬の購入）の 3 つを持ち、それぞれ次の内容です。
+
+| フィールド | 内容 |
+|---|---|
+| `httpStatus` | 最後に受信した応答の HTTP ステータス（受信していなければ 0） |
+| `betCount` | 購入が確定した件数。渡した順に購入するため、その会場の**先頭からこの件数までが購入済み**です |
+| `betAmount` | 購入が確定した金額の合計（円） |
+| `errorCode` / `errorMessage` | I-PAT が最後に返したエラーコードとメッセージ（無ければ空文字） |
+
+- 応援馬券は単勝と複勝の 2 件、WIN5 は組み合わせ 1 通りを 1 件として数えます。
+- 結果が不明な購入（`RESULT_UNKNOWN`）は `betCount` に含まれません。
+- 海外競馬の購入以外の処理（海外のオッズ取得など）は `chuou` に記録されます。
+- 通信を伴う API を呼び出すたびに初期化されるため、**失敗した直後に**呼び出してください。
 
 ---
 
@@ -851,7 +930,8 @@ WIN5 の判定は `betFlag` で行うのが確実です。
 - **他の明細・他の受付は正常に返されます。** 1 件の破損で購入履歴全体を失わないための仕様です。
 - **`method` / `type` に `0xFF` は入りません**（WIN5 の判定と衝突させないため）。
 - **1 件も解析できなかった場合は `GetPurchaseData` 自体が失敗します。** 空の履歴として黙って返さないためです。
-- 金額は明細ではなく `ST_TICKET_DATA` の `kingaku` / `payout` に入っているため、**金額の集計はこの状況でも正しく行えます。**
+- 金額は明細ではなく `ST_TICKET_DATA` の `kingaku` / `payout` に入っているため、明細の一部だけを解析できなかった場合の金額は正しい値です。
+- **受付ごと取得できなかった場合は、この明細が 1 件だけ入り、`kingaku` / `payout` は 0 になります。** この場合は戻り値に `FAILED_COMMUNICATE_CHUOU` / `FAILED_COMMUNICATE_CHIHOU` も立ちます。金額を集計するときは確認してください。
 
 ### 海外開催の明細
 
@@ -880,7 +960,7 @@ WIN5 の判定は `betFlag` で行うのが確実です。
 `SONODA`（園田）/ `HIMEJI`（姫路）/ `NAGOYA`（名古屋）/ `MONBETSU`（門別）/ `MORIOKA`（盛岡）/ `MIZUSAWA`（水沢）/ `URAWA`（浦和）/ `FUNABASHI`（船橋）/ `OI`（大井）/ `KAWASAKI`（川崎）/ `KASAMATSU`（笠松）/ `KANAZAWA`（金沢）/ `KOCHI`（高知）/ `SAGA`（佐賀）
 
 #### 海外競馬
-`LONGCHAMP`（ロンシャン）/ `SHATIN`（シャティン）/ `SANTAANITA`（サンタアニタ）/ `DEAUVILLE`（ドーヴィル）/ `CHURCHILLDOWNS`（チャーチルダウンズ）/ `ABDULAZIZ`（キングアブドゥルアジーズ）/ `ASCOT`（アスコット）
+`LONGCHAMP`（ロンシャン）/ `SHATIN`（シャティン）/ `SANTAANITA`（サンタアニタ）/ `DEAUVILLE`（ドーヴィル）/ `CHURCHILLDOWNS`（チャーチルダウンズ）/ `ABDULAZIZ`（キングアブドゥルアジーズ）/ `ASCOT`（アスコット）/ `BELMONTPARK`（ベルモントパーク）
 
 > **`DEAUVILE`（`L` が1つ）は綴りを誤った旧名です。** `DEAUVILLE` と同じ値の別名として残してありますが、`[Obsolete]` が付いています。新しいコードでは `DEAUVILLE` を使ってください。
 
@@ -939,6 +1019,8 @@ WIN5 の判定は `betFlag` で行うのが確実です。
 | `FAILED_COMMUNICATE_CHUOU` | 16 | 中央競馬との通信に失敗 |
 | `FAILED_COMMUNICATE_CHIHOU` | 32 | 地方競馬との通信に失敗 |
 | `FAILED_OUT_OF_SERVICE` | 64 | サービス時間外（`Login` のみ。詳細は [Login](#login--ログイン) 参照） |
+| `RESULT_UNKNOWN` | 128 | 結果不明。購入または入出金が**成立している可能性がある** |
+| `PARTIALLY_PURCHASED` | 256 | 失敗したが、一部の馬券は購入済み |
 
 ```csharp
 uint ret = IpatHelper.Bet(new() { betData });
@@ -946,6 +1028,28 @@ uint ret = IpatHelper.Bet(new() { betData });
 if ((ret & (uint)IpatHelper.RETURN_VALUE.SUCCESS) != 0)                 Console.WriteLine("購入成功");
 if ((ret & (uint)IpatHelper.RETURN_VALUE.FAILED_CHUOU) != 0)            Console.WriteLine("中央競馬での処理に失敗");
 if ((ret & (uint)IpatHelper.RETURN_VALUE.FAILED_COMMUNICATE_CHUOU) != 0) Console.WriteLine("中央競馬との通信に失敗");
+```
+
+#### 失敗したときに再実行してよいか
+
+`RESULT_UNKNOWN` と `PARTIALLY_PURCHASED` は、失敗を表す他のフラグと**併せて**立ちます（`SUCCESS` とは同時に立ちません）。
+どちらかが立っているときに同じ内容をそのまま再実行すると、**二重に購入・入金するおそれがあります。**
+
+```csharp
+if ((ret & (uint)IpatHelper.RETURN_VALUE.SUCCESS) == 0)
+{
+    if ((ret & (uint)IpatHelper.RETURN_VALUE.RESULT_UNKNOWN) != 0)
+    {
+        // 成立している可能性がある。GetPurchaseData で履歴と残高を確かめるまで再実行しない
+        Console.WriteLine("結果を確認できませんでした。購入履歴と残高を確認してください");
+    }
+    if ((ret & (uint)IpatHelper.RETURN_VALUE.PARTIALLY_PURCHASED) != 0)
+    {
+        // 一部は購入済み。どこまで購入したかを確かめ、残りだけを購入し直す
+        IpatHelper.GetLastResult(out var result);
+        Console.WriteLine($"購入済み: 中央 {result.chuou.betCount} 件 / 地方 {result.chihou.betCount} 件 / 海外 {result.international.betCount} 件");
+    }
+}
 ```
 
 ---
@@ -1003,7 +1107,7 @@ try
 
     // 購入情報を構築
     IpatHelper.GetBetInstance(
-        IpatHelper.Kaisai.TOKYO, 11, new DateTime(2025, 5, 25),
+        IpatHelper.Kaisai.TOKYO, 11, DateTime.Today,
         IpatHelper.Houshiki.FORMATION, IpatHelper.Shikibetsu.QUINELLA,
         200, "1,2-3,4,5", out var betData);
 
@@ -1051,9 +1155,11 @@ finally
 | 症状 | 原因 / 対処 |
 |---|---|
 | `DllNotFoundException: IpatHelper.dll` | プロジェクトの `Platform` を `x64` または `x86` に設定してください（AnyCPU は不可）。NuGet 同梱の DLL が出力フォルダに配置されているか確認します。 |
-| `EntryPointNotFoundException: GetRaceCard` 等 | 出力フォルダの `IpatHelper.dll` が旧版です。パッケージを最新版に更新するか、`bin` を削除して再ビルドしてください。 |
+| `EntryPointNotFoundException: GetLastResult` 等 | 出力フォルダの `IpatHelper.dll` が旧版です。パッケージを最新版に更新するか、`bin` を削除して再ビルドしてください。 |
 | `Login` が `FAILED_OUT_OF_SERVICE` を返す | 投票受付時間外かメンテナンス中です（**地方競馬は営業時間外に必ずこの状態になります**）。即座のリトライは必ず失敗するため、時間をおいて再試行してください。 |
 | ログインは成功するが購入で `FAILED_CHUOU` | 中央競馬にログインできていない可能性があります。`Login` の戻り値で `FAILED_CHUOU` を確認してください。 |
+| `GetBetInstance` が `UNSUCCESS` | 開催日が日本時間の前日〜6日後の範囲に入っているか確認してください。そのほか、範囲外の馬番や列数の合わない買い目も失敗します。 |
+| 購入・入出金で `RESULT_UNKNOWN` が立つ | 購入や入出金が成立している可能性があります。**再実行する前に**購入履歴と残高を確認してください（「[失敗したときに再実行してよいか](#失敗したときに再実行してよいか)」参照）。 |
 | オッズ/出馬表が `UNSUCCESS` | 指定した開催場がその日開催されていません。海外開催の場合は**中央競馬にログインできているか**も確認してください（枠連は海外非対応です）。 |
 | 出馬表の騎手名・馬体重などが空 | 海外開催では I-PAT がこれらの項目を返しません（仕様）。取得できる項目は [GetRaceCard](#getracecard--出馬表取得) を参照してください。 |
 | 購入履歴の買い目がおかしい | `horseNo[]` の列の意味は方式・式別で変わります。列を機械的に連結せず「[購入明細の読み方](#購入明細の読み方)」の対応表に従ってください。特に**枠連**と**マルチ**は要注意です。 |
