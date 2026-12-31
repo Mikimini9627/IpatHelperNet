@@ -139,7 +139,10 @@ namespace IpatHelperNet
             /// <summary>購入日フラグ(<see cref="DAY_TYPE"/>: 1:当日 / 2:前日)</summary>
             public byte dayFlag;
 
-            /// <summary>受付番号</summary>
+            /// <summary>
+            /// 受付番号。1 バイトのため <b>256 以上は 0 になる</b>。
+            /// 正確な番号が必要な場合は <see cref="GetReceiptNumbers"/> を使うこと。
+            /// </summary>
             public byte receiptNo;
 
             /// <summary>購入時刻(時)。応答から時刻を読み取れなかった受付では 0</summary>
@@ -148,10 +151,13 @@ namespace IpatHelperNet
             /// <summary>購入時刻(分)。応答から時刻を読み取れなかった受付では 0</summary>
             public byte minute;
 
-            /// <summary>購入金額(円)</summary>
+            /// <summary>
+            /// 購入金額(円)。受付ごと取得できなかった場合は 0
+            /// (明細 1 件が <see cref="DECISIONFLAG.PARSE_FAILED"/> になる)
+            /// </summary>
             public uint kingaku;
 
-            /// <summary>払戻金額(円)</summary>
+            /// <summary>払戻金額(円)。受付ごと取得できなかった場合は 0</summary>
             public uint payout;
 
             /// <summary>明細の件数</summary>
@@ -517,6 +523,68 @@ namespace IpatHelperNet
             public uint itemCount;          // お知らせ一覧の件数
             public ST_NOTICE_ITEM[] items;  // お知らせ一覧
         };
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ST_VENUE_RESULT_INTERNAL
+        {
+            public uint unHttpStatus;
+            public uint unBetCount;
+            public uint unBetAmount;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+            public byte[] szErrorCode;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 512)]
+            public byte[] szErrorMessage;
+        };
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ST_LAST_RESULT_INTERNAL
+        {
+            public ST_VENUE_RESULT_INTERNAL objChuou;
+            public ST_VENUE_RESULT_INTERNAL objChihou;
+            public ST_VENUE_RESULT_INTERNAL objInternational;
+        };
+
+        /// <summary>
+        /// 会場ごとの処理結果(<see cref="ST_LAST_RESULT"/>)
+        /// </summary>
+        public struct ST_VENUE_RESULT
+        {
+            /// <summary>最後に受信した応答の HTTP ステータス。応答を受信していなければ 0</summary>
+            public uint httpStatus;
+
+            /// <summary>
+            /// <para>購入が確定した件数。</para>
+            /// <para>同じ会場の買い目は渡した順に購入するため、<b>先頭からこの件数までが購入済み</b>。
+            /// 応援馬券は単勝と複勝の 2 件、WIN5 は組み合わせ 1 通りを 1 件として数える。</para>
+            /// </summary>
+            public uint betCount;
+
+            /// <summary>購入が確定した金額の合計(円)</summary>
+            public uint betAmount;
+
+            /// <summary>I-PAT が最後に返したエラーコード。無ければ空文字</summary>
+            public string errorCode;
+
+            /// <summary>I-PAT が最後に返したエラーメッセージ。無ければ空文字</summary>
+            public string errorMessage;
+        };
+
+        /// <summary>
+        /// 直前に呼び出した API の詳しい結果(<see cref="GetLastResult"/>)
+        /// </summary>
+        public struct ST_LAST_RESULT
+        {
+            /// <summary>中央競馬(WIN5 を含む)</summary>
+            public ST_VENUE_RESULT chuou;
+
+            /// <summary>地方競馬</summary>
+            public ST_VENUE_RESULT chihou;
+
+            /// <summary>
+            /// 海外競馬の購入。購入以外の海外の処理(オッズ取得など)は <see cref="chuou"/> に記録される。
+            /// </summary>
+            public ST_VENUE_RESULT international;
+        };
         #endregion
 
         #region 列挙体
@@ -686,6 +754,22 @@ namespace IpatHelperNet
             /// <para><b>即座のリトライは必ず失敗する。</b>時間をおいて再試行すること。</para>
             /// </summary>
             FAILED_OUT_OF_SERVICE = 64,
+
+            /// <summary>
+            /// <para>結果不明。購入の確定、または入出金の実行を送信したが、結果を確認できなかった。</para>
+            /// <para>失敗を表す他のフラグと<b>併せて</b>立つ(<see cref="SUCCESS"/> とは同時に立たない)。</para>
+            /// <para><b>成立している可能性がある。</b>そのまま再実行すると二重に購入・入金するおそれがあるため、
+            /// 購入履歴と残高(<see cref="GetPurchaseData"/>)を確認してから判断すること。</para>
+            /// </summary>
+            RESULT_UNKNOWN = 128,
+
+            /// <summary>
+            /// <para>途中で失敗したが、一部の馬券は購入済み。</para>
+            /// <para>失敗を表す他のフラグと<b>併せて</b>立つ(<see cref="SUCCESS"/> とは同時に立たない)。</para>
+            /// <para><b>同じ買い目をそのまま渡し直すと二重に購入する。</b>購入済みの件数と金額は
+            /// <see cref="GetLastResult"/> で確認できる。</para>
+            /// </summary>
+            PARTIALLY_PURCHASED = 256,
         }
 
         /// <summary>
@@ -719,8 +803,9 @@ namespace IpatHelperNet
             /// <para>他の明細・他の受付は正常に返される。この明細は
             /// <see cref="ST_TICKET_DATA_DETAIL.betFlag"/> にその受付の券種が入り、
             /// それ以外のフィールドはすべて 0 になる。</para>
-            /// <para>金額は明細ではなく <see cref="ST_TICKET_DATA.kingaku"/> /
-            /// <see cref="ST_TICKET_DATA.payout"/> に入っているため、集計には影響しない。</para>
+            /// <para>明細の一部だけを解析できなかった場合、金額
+            /// (<see cref="ST_TICKET_DATA.kingaku"/> / <see cref="ST_TICKET_DATA.payout"/>)は正しく入る。
+            /// <b>受付ごと取得できなかった場合は、この明細が 1 件だけ入り、金額は 0 になる。</b></para>
             /// </summary>
             PARSE_FAILED = 0,
 
@@ -912,6 +997,15 @@ namespace IpatHelperNet
 
             [DllImport("IpatHelper.dll", CallingConvention = CallingConvention.Cdecl)]
             internal static extern void ReleaseKaisaiData(ref ST_KAISAI_DATA_INTERNAL objKaisaiData);
+
+            [DllImport("IpatHelper.dll", CallingConvention = CallingConvention.Cdecl)]
+            internal static extern uint GetPurchaseSummary(ref ST_PURCHASE_DATA_INTERNAL objPurchaseData);
+
+            [DllImport("IpatHelper.dll", CallingConvention = CallingConvention.Cdecl)]
+            internal static extern uint GetReceiptNumbers([Out] uint[] punReceiptNo, uint unCapacity, out uint punCount);
+
+            [DllImport("IpatHelper.dll", CallingConvention = CallingConvention.Cdecl)]
+            internal static extern uint GetLastResult(ref ST_LAST_RESULT_INTERNAL objResult);
         }
         #endregion
 
@@ -925,6 +1019,11 @@ namespace IpatHelperNet
         /// <para>受付時間外・メンテナンス中は、それらと併せて
         /// <see cref="RETURN_VALUE.FAILED_OUT_OF_SERVICE"/> が立つ。この場合の即時リトライは
         /// 必ず失敗するため、時間をおいて再試行すること。</para>
+        /// <para>片方の会場だけログインできている状態で<b>同じ認証情報</b>を指定してもう一度呼ぶと、
+        /// ログインできていない会場だけにログインする。この場合の <see cref="RETURN_VALUE.SUCCESS"/> は
+        /// 「今回試した会場へのログインに成功した」ことを表し、失敗してもログイン済みの会場はそのまま使える。</para>
+        /// <para>両方ともログイン済みの場合と、ログイン中に別の認証情報を指定した場合は
+        /// <see cref="RETURN_VALUE.UNSUCCESS"/> になる。</para>
         /// </summary>
         /// <param name="iNetId">I-NET ID</param>
         /// <param name="id">ログイン ID(加入者番号)</param>
@@ -964,7 +1063,8 @@ namespace IpatHelperNet
         /// <param name="retryCount">
         /// <para>リトライ回数。適用されるのは<b>入金実行前の準備段階のみ</b>。</para>
         /// <para>入金実行そのものは、応答を受信できなくてもサーバ側で成立している可能性があるため
-        /// 再送しない(二重入金の防止)。成否は残高への反映で判定する。</para>
+        /// 再送しない(二重入金の防止)。成否は残高への反映で判定し、確認できなければ
+        /// <see cref="RETURN_VALUE.RESULT_UNKNOWN"/> を立てて失敗を返す。</para>
         /// </param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint Deposit(uint depositValue, ushort retryCount = DEFAULT_RETRY_COUNT)
@@ -981,7 +1081,8 @@ namespace IpatHelperNet
         /// </summary>
         /// <param name="retryCount">
         /// リトライ回数。<see cref="Deposit"/> と同じく準備段階にのみ適用され、
-        /// 出金の実行そのものは再送しない(二重出金の防止)。
+        /// 成立したかどうか分からないまま出金の実行を再送することはない(二重出金の防止)。
+        /// 結果を確認できなければ <see cref="RETURN_VALUE.RESULT_UNKNOWN"/> が立つ。
         /// </param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint Withdraw(ushort retryCount = DEFAULT_RETRY_COUNT)
@@ -999,6 +1100,11 @@ namespace IpatHelperNet
         /// <see cref="RETURN_VALUE.FAILED_CHUOU"/> / <see cref="RETURN_VALUE.FAILED_CHIHOU"/> を立てる
         /// (<see cref="RETURN_VALUE.SUCCESS"/> と同時に立つ)。履歴の欠けを検出したい場合は
         /// これらのフラグも確認すること。</para>
+        /// <para>一部の受付だけ明細を取得できなかった場合は、<see cref="RETURN_VALUE.SUCCESS"/> と同時に
+        /// <see cref="RETURN_VALUE.FAILED_COMMUNICATE_CHUOU"/> /
+        /// <see cref="RETURN_VALUE.FAILED_COMMUNICATE_CHIHOU"/> が立つ。取得できなかった受付も件数に含まれ、
+        /// <see cref="DECISIONFLAG.PARSE_FAILED"/> の明細が 1 件だけ入る(金額は 0)。</para>
+        /// <para>残高だけが必要な場合は <see cref="GetPurchaseSummary"/> の方が速い。</para>
         /// </summary>
         /// <param name="purchaseData">取得した購入履歴</param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
@@ -1113,12 +1219,127 @@ namespace IpatHelperNet
         }
 
         /// <summary>
+        /// <para>残高・購入可能件数・当日/累計の購入額と払戻額だけを取得する。</para>
+        /// <para><see cref="GetPurchaseData"/> と違い馬券の明細を取得しないため、
+        /// 購入件数に関わらず短時間で終わる。ticketCount は 0、ticketData は空配列になる。</para>
+        /// </summary>
+        /// <param name="purchaseData">取得した残高など</param>
+        /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
+        public static uint GetPurchaseSummary(out ST_PURCHASE_DATA purchaseData)
+        {
+            ST_PURCHASE_DATA_INTERNAL tempSummary = new();
+
+            uint returnValue = NativeMethods.GetPurchaseSummary(ref tempSummary);
+            if ((returnValue & (uint)RETURN_VALUE.SUCCESS) == 0)
+            {
+                purchaseData = new ST_PURCHASE_DATA();
+                return returnValue;
+            }
+
+            purchaseData = new ST_PURCHASE_DATA()
+            {
+                remainBetCount = tempSummary.remainBetCount,
+                balance = tempSummary.balance,
+                dayPurchase = tempSummary.dayPurchase,
+                dayHaraimodosi = tempSummary.dayHaraimodosi,
+                totalPurchase = tempSummary.totalPurchase,
+                totalHaraimodosi = tempSummary.totalHaraimodosi,
+                ticketCount = 0,
+                ticketData = Array.Empty<ST_TICKET_DATA>()
+            };
+
+            return returnValue;
+        }
+
+        /// <summary>
+        /// <para>直前の <see cref="GetPurchaseData"/> の受付番号を取得する。通信は行わない。</para>
+        /// <para><see cref="ST_TICKET_DATA.receiptNo"/> に収まらない 256 以上の受付番号も取得できる。</para>
+        /// <para>並びは <see cref="ST_PURCHASE_DATA.ticketData"/> と同じ(i 番目が ticketData[i] の受付番号)。
+        /// <see cref="GetPurchaseData"/> をまだ呼んでいない場合と失敗した場合は空配列になる。</para>
+        /// </summary>
+        /// <param name="receiptNumbers">受付番号の配列</param>
+        /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
+        public static uint GetReceiptNumbers(out uint[] receiptNumbers)
+        {
+            receiptNumbers = Array.Empty<uint>();
+
+            // まず件数だけを受け取り、必要な大きさの配列を用意してから取得し直す
+            uint returnValue = NativeMethods.GetReceiptNumbers(null, 0, out uint count);
+            if ((returnValue & (uint)RETURN_VALUE.SUCCESS) == 0 || count == 0)
+            {
+                return returnValue;
+            }
+
+            uint[] buffer = new uint[count];
+            returnValue = NativeMethods.GetReceiptNumbers(buffer, count, out uint actualCount);
+            if ((returnValue & (uint)RETURN_VALUE.SUCCESS) == 0)
+            {
+                return returnValue;
+            }
+
+            // 2 回の呼び出しの間に別スレッドが購入履歴を取り直していると、件数が減っていることがある
+            if (actualCount < count)
+            {
+                Array.Resize(ref buffer, (int)actualCount);
+            }
+
+            receiptNumbers = buffer;
+            return returnValue;
+        }
+
+        /// <summary>
+        /// <para>直前に呼び出した API の詳しい結果を取得する。通信は行わない。</para>
+        /// <para>I-PAT が返したエラーコードとメッセージ、購入が確定した件数と金額を会場ごとに確認できる。</para>
+        /// <para>通信を伴う API を呼び出すたびに初期化されるため、<b>失敗した直後に呼び出すこと</b>。</para>
+        /// </summary>
+        /// <param name="lastResult">直前の API の結果</param>
+        /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
+        public static uint GetLastResult(out ST_LAST_RESULT lastResult)
+        {
+            ST_LAST_RESULT_INTERNAL tempResult = new()
+            {
+                objChuou = NewVenueResult(),
+                objChihou = NewVenueResult(),
+                objInternational = NewVenueResult()
+            };
+
+            uint returnValue = NativeMethods.GetLastResult(ref tempResult);
+
+            lastResult = new ST_LAST_RESULT()
+            {
+                chuou = ToVenueResult(tempResult.objChuou),
+                chihou = ToVenueResult(tempResult.objChihou),
+                international = ToVenueResult(tempResult.objInternational)
+            };
+
+            return returnValue;
+        }
+
+        private static ST_VENUE_RESULT_INTERNAL NewVenueResult() => new()
+        {
+            szErrorCode = new byte[16],
+            szErrorMessage = new byte[512]
+        };
+
+        private static ST_VENUE_RESULT ToVenueResult(ST_VENUE_RESULT_INTERNAL source) => new()
+        {
+            httpStatus = source.unHttpStatus,
+            betCount = source.unBetCount,
+            betAmount = source.unBetAmount,
+            errorCode = DecodeUtf8(source.szErrorCode),
+            errorMessage = DecodeUtf8(source.szErrorMessage)
+        };
+
+        /// <summary>
         /// <para>買い目文字列から馬券購入情報を構築する。<see cref="Bet"/> の前に必ず実行すること。</para>
         /// <para>通信もグローバル状態の参照も行わないため、他の API の通信中でも並行して呼び出せる。</para>
         /// </summary>
         /// <param name="place">開催場</param>
         /// <param name="raceNo">レース番号(1〜14)。範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/></param>
-        /// <param name="kaisaibi">開催日</param>
+        /// <param name="kaisaibi">
+        /// 開催日。<b>日本時間の前日〜6 日後だけ</b>を指定でき、範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/>
+        /// (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)
+        /// </param>
         /// <param name="houshiki">方式</param>
         /// <param name="shikibetsu">式別</param>
         /// <param name="kingaku">
@@ -1157,8 +1378,11 @@ namespace IpatHelperNet
         /// <param name="kingaku">
         /// 1 点あたりの購入金額(100 円以上 <see cref="MAX_TOTAL_AMOUNT_PER_SEND"/> 円以下、100 円単位)
         /// </param>
-        /// <param name="kaisaibi">開催日</param>
-        /// <param name="kaime">買い目文字列(5 レース分。馬番は 1〜18)</param>
+        /// <param name="kaisaibi">
+        /// 開催日。<b>日本時間の前日〜6 日後だけ</b>を指定でき、範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/>
+        /// (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)
+        /// </param>
+        /// <param name="kaime">買い目文字列(<b>ちょうど 5 レース分</b>。過不足があると失敗する。馬番は 1〜18)</param>
         /// <param name="objBetData">構築された購入情報</param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint GetBetInstanceWin5(uint kingaku, DateTime kaisaibi, string kaime, out ST_BET_DATA_WIN5 objBetData)
@@ -1177,6 +1401,10 @@ namespace IpatHelperNet
         /// <para>馬券を購入する。異なる開催場の買い目も一括で渡せる(中央・地方・海外を自動振り分け)。</para>
         /// <para>1 回の送信上限(中央 255 件 / 地方 50 件)を超える場合は自動的に分割送信する。</para>
         /// <para>購入前に残高と購入可能件数を確認し、自動入金が有効なら残高不足時に入金する。</para>
+        /// <para><b>失敗したときは、そのまま再実行してよいかを必ず確認すること。</b>
+        /// <see cref="RETURN_VALUE.RESULT_UNKNOWN"/> なら購入が成立している可能性があり、
+        /// <see cref="RETURN_VALUE.PARTIALLY_PURCHASED"/> なら一部は購入済みである
+        /// (件数と金額は <see cref="GetLastResult"/> で確認できる)。</para>
         /// </summary>
         /// <param name="betDataList"><see cref="GetBetInstance"/> で構築した購入情報のリスト</param>
         /// <param name="waitMiliSeconds">
@@ -1193,6 +1421,8 @@ namespace IpatHelperNet
         /// <summary>
         /// <para>WIN5 馬券を購入する(<b>中央競馬のみ</b>)。</para>
         /// <para>1 回の購入上限(50 組み合わせ)を超える場合は自動的に分割送信する。</para>
+        /// <para>途中で失敗した場合の扱いは <see cref="Bet"/> と同じ
+        /// (<see cref="RETURN_VALUE.RESULT_UNKNOWN"/> / <see cref="RETURN_VALUE.PARTIALLY_PURCHASED"/>)。</para>
         /// </summary>
         /// <param name="betData"><see cref="GetBetInstanceWin5"/> で構築した購入情報</param>
         /// <param name="waitMiliSeconds">
@@ -1220,6 +1450,8 @@ namespace IpatHelperNet
         /// <para>買い目を指定する <see cref="BetWin5"/> と違い、買い目はサーバが生成する。
         /// 生成された買い目はそのまま購入されるため、内容を事前に確認する手段は無い。</para>
         /// <para><b>実際に購入が行われる。</b>呼び出す前に必ず利用者の確認を取ること。</para>
+        /// <para><see cref="RETURN_VALUE.RESULT_UNKNOWN"/> が立った場合は購入が成立している可能性があるため、
+        /// 購入履歴を確認するまで再実行しないこと。</para>
         /// </summary>
         /// <param name="mode">購入方式</param>
         /// <param name="axisUmaban">
@@ -1234,7 +1466,10 @@ namespace IpatHelperNet
         /// </param>
         /// <param name="betCount">生成させる点数 (1〜<see cref="MAX_WIN5_AUTO_BET_COUNT"/>)</param>
         /// <param name="kingaku">1 点あたりの購入金額 (円。100 円単位)</param>
-        /// <param name="kaisaibi">開催日</param>
+        /// <param name="kaisaibi">
+        /// 開催日。<b>日本時間の前日〜6 日後だけ</b>を指定でき、範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/>
+        /// (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)
+        /// </param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint BetWin5Auto(Win5AutoMode mode, string axisUmaban, uint betCount, uint kingaku, DateTime kaisaibi)
         {
@@ -1249,6 +1484,9 @@ namespace IpatHelperNet
         /// <para>馬券購入時に残高不足が発生した場合、自動で入金してから購入に移る機能を設定する。</para>
         /// <para>入金後の残高が購入金額に満たない場合は入金を行わず
         /// <see cref="RETURN_VALUE.UNSUCCESS"/> を返す。</para>
+        /// <para>入金の反映を確認できなかった場合は購入を中止し、
+        /// <see cref="RETURN_VALUE.RESULT_UNKNOWN"/> を立てる(後から反映される可能性があるため)。
+        /// 同じ <see cref="Bet"/> に含まれる残りの会場の購入も行わない。</para>
         /// </summary>
         /// <param name="enable">true: 有効 / false: 無効</param>
         /// <param name="depositValue">
