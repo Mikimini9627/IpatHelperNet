@@ -1219,7 +1219,9 @@ IpatHelperNet/
 4. バージョン更新をコミットして `main` へ push する
 
 DLL のパスが変わったときだけ起動するため、他のコミットでは公開は走りません。
-NuGet の API キーはリポジトリの secret `NUGET_API_KEY` から取得します。
+NuGet への認証には [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) を使います。
+長期の API キーは不要です。nuget.org 側のポリシーはリポジトリ名とファイル名（`release.yml`）に紐付くため、
+どちらかを変えたときはポリシーも更新してください。
 
 > [!NOTE]
 > `README.md` の一時コピーは不要になったため廃止しました。`.csproj` の
