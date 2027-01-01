@@ -20,8 +20,7 @@ namespace IpatHelperNet
 
         /// <summary>
         /// <para>1 回の送信あたりの合計購入金額の上限(円)。</para>
-        /// <para>I-PAT 側でも同じ上限が課されており、1 点でもこの上限が効くため
-        /// 1 点あたりの金額の上限もこの値になる。</para>
+        /// <para>1 点あたりの金額の上限もこの値になる。</para>
         /// </summary>
         public const uint MAX_TOTAL_AMOUNT_PER_SEND = 1000000;
 
@@ -35,15 +34,14 @@ namespace IpatHelperNet
         public const ushort DEFAULT_CONFIRM_TIMEOUT = 10000;
 
         /// <summary>
-        /// <para>分割送信の間隔(ms)の既定値。<b>タイムアウトではない。</b></para>
-        /// <para>本ラッパーの <see cref="Bet"/> / <see cref="BetWin5"/> は、これより余裕を持たせた
-        /// <see cref="DEFAULT_BET_INTERVAL_MANAGED"/> を既定値として渡す。</para>
+        /// <para>分割送信の間隔(ms)。<b>タイムアウトではない。</b></para>
+        /// <para>間隔を短くしたい場合に <see cref="Bet"/> / <see cref="BetWin5"/> へ渡す値。</para>
         /// </summary>
         public const ushort DEFAULT_BET_INTERVAL = 500;
 
         /// <summary>
-        /// 本ラッパーの <see cref="Bet"/> / <see cref="BetWin5"/> が使う分割送信の間隔(ms)。
-        /// DLL の既定値より保守的に取ってある。
+        /// <see cref="Bet"/> / <see cref="BetWin5"/> の分割送信の間隔(ms)の既定値。
+        /// <see cref="DEFAULT_BET_INTERVAL"/> より余裕を持たせてある。
         /// </summary>
         public const ushort DEFAULT_BET_INTERVAL_MANAGED = 1000;
 
@@ -53,7 +51,7 @@ namespace IpatHelperNet
 
         #region 構造体
         /// <summary>
-        /// <para>馬券 1 点分の詳細情報。<b>購入時の指定そのものではなく、投票内容から復元した値</b>。</para>
+        /// <para>馬券 1 点分の詳細情報。<b>購入時に指定した方式・買い目の並びと一致するとは限らない</b>。</para>
         /// <para><see cref="horseNo"/> の各列が何を指すかは <see cref="method"/>(方式)と
         /// <see cref="type"/>(式別)の組み合わせで変わる。列を機械的に "-" で連結すると
         /// 誤った買い目になる(README「購入明細の読み方」を参照)。</para>
@@ -100,7 +98,7 @@ namespace IpatHelperNet
             /// <summary>
             /// <para>マルチかどうか(0:通常 1:マルチ)。</para>
             /// <para><b>マルチの判定は必ずこの値で行うこと。</b><see cref="method"/> では判定できない
-            /// (マルチは基底のながし方式のまま記録されることがある)。</para>
+            /// (マルチでも通常のながし方式の値になることがある)。</para>
             /// </summary>
             public byte multi;
         };
@@ -145,10 +143,10 @@ namespace IpatHelperNet
             /// </summary>
             public byte receiptNo;
 
-            /// <summary>購入時刻(時)。応答から時刻を読み取れなかった受付では 0</summary>
+            /// <summary>購入時刻(時)。時刻を取得できなかった受付では 0</summary>
             public byte hour;
 
-            /// <summary>購入時刻(分)。応答から時刻を読み取れなかった受付では 0</summary>
+            /// <summary>購入時刻(分)。時刻を取得できなかった受付では 0</summary>
             public byte minute;
 
             /// <summary>
@@ -355,10 +353,7 @@ namespace IpatHelperNet
             public IntPtr pobjEntry;
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 128)]
             public byte[] szRaceName;
-            // ネイティブ側の ST_RACECARD_DATA へ後から追加されたフィールド。
-            // この構造体はネイティブ側が直接書き込む領域のため、
-            // 順序・型が DLL 側と一致していないとメモリ破壊になる。
-            // 末尾へ勝手にフィールドを足さないこと(DLL が書かない領域を読むだけになる)。
+            // DLL が直接書き込む領域のため、フィールドの順序・型を変えないこと。
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]
             public byte[] szDeadline;
             public byte ucRaceStatus;
@@ -549,7 +544,7 @@ namespace IpatHelperNet
         /// </summary>
         public struct ST_VENUE_RESULT
         {
-            /// <summary>最後に受信した応答の HTTP ステータス。応答を受信していなければ 0</summary>
+            /// <summary>最後に受信した HTTP ステータス。何も受信していなければ 0</summary>
             public uint httpStatus;
 
             /// <summary>
@@ -637,8 +632,8 @@ namespace IpatHelperNet
 
         /// <summary>
         /// <para>方式。ながし系(WHEEL_*)は買い目の列(ハイフン区切り)の意味が式別により異なる。</para>
-        /// <para>マルチ(WHEEL_MULTI_*)は馬単・三連単のみ有効で、<see cref="GetBetInstance"/> が
-        /// 内部で基底のながし方式＋マルチフラグへ変換する。</para>
+        /// <para>マルチ(WHEEL_MULTI_*)は馬単・三連単のみ有効で、<see cref="GetBetInstance"/> の
+        /// 結果では、対応するながし方式とマルチフラグの組み合わせになる。</para>
         /// </summary>
         public enum Houshiki
         {
@@ -695,8 +690,7 @@ namespace IpatHelperNet
             /// <para>応援馬券(同一馬の単勝＋複勝のセット)。方式は <see cref="Houshiki.NORMAL"/>・馬番 1 頭のみ。</para>
             /// <para><b>合計購入金額は指定金額の 2 倍</b>になる(100 円指定 = 単勝 100 円 + 複勝 100 円)。
             /// 点数も 2 点として数える。</para>
-            /// <para>送信時に単勝と複勝の 2 点へ展開されるため、
-            /// <b>購入履歴には単勝と複勝が別々の馬券として現れる</b>。</para>
+            /// <para><b>購入履歴には単勝と複勝が別々の馬券として現れる</b>。</para>
             /// <para><see cref="GetOdds"/> にこの式別は指定できない(単勝・複勝を個別に取得すること)。</para>
             /// </summary>
             WINPLACE
@@ -746,7 +740,7 @@ namespace IpatHelperNet
             FAILED_COMMUNICATE_CHIHOU = 32,
 
             /// <summary>
-            /// <para>サービス時間外(ログインフォームが提供されていない)。</para>
+            /// <para>サービス時間外(I-PAT がログインを受け付けていない)。</para>
             /// <para><see cref="Login"/> でのみ立ち、<see cref="FAILED_CHUOU"/> /
             /// <see cref="FAILED_CHIHOU"/> と<b>併せて</b>立つ。</para>
             /// <para>最も多い原因は投票受付時間外(特に地方競馬は営業時間外に必ずこの状態になる)。
@@ -842,7 +836,7 @@ namespace IpatHelperNet
         /// </summary>
         public enum LogLevel
         {
-            /// <summary>詳細トレース。入出金失敗時の応答本文の抜粋はこのレベルでのみ通知される。</summary>
+            /// <summary>詳細トレース。入出金に失敗したときの I-PAT の画面の抜粋はこのレベルでのみ通知される。</summary>
             Trace = 0,
             /// <summary>情報 (既定)</summary>
             Info = 1,
@@ -853,7 +847,7 @@ namespace IpatHelperNet
         }
 
         /// <summary>
-        /// DLL 内部のログを受け取るハンドラ。
+        /// IpatHelper のログを受け取るハンドラ。
         /// </summary>
         /// <param name="level">ログレベル</param>
         /// <param name="message">ログ本文 (UTF-8 からデコード済み)</param>
@@ -865,15 +859,14 @@ namespace IpatHelperNet
         private static LogHandler _logHandler;
 
         /// <summary>
-        /// <para>DLL 内部のログを受け取るハンドラを登録する。null で解除。</para>
-        /// <para>入出金は erc/erm のようなエラーコードを返さないため、失敗の原因を知るには
+        /// <para>IpatHelper のログを受け取るハンドラを登録する。null で解除。</para>
+        /// <para>入出金ではエラーコードを取得できないため、失敗の原因を知るには
         /// このログが唯一の手掛かりになる。失敗した段階・画面ID・タイトルは
-        /// <see cref="LogLevel.Error"/> で通知されるが、サーバ側の拒否理由が載る
-        /// 応答本文の抜粋は <see cref="LogLevel.Trace"/> を指定したときのみ通知される。</para>
-        /// <para>注意: ハンドラは DLL 内部ロックを保持したまま呼ばれるため、
-        /// ハンドラ内から本クラスの API を呼び返さないこと (デッドロックする)。
+        /// <see cref="LogLevel.Error"/> で通知されるが、I-PAT が表示した拒否理由を含む
+        /// 画面の抜粋は <see cref="LogLevel.Trace"/> を指定したときのみ通知される。</para>
+        /// <para>注意: ハンドラ内から本クラスの API を呼び返さないこと (デッドロックする)。
         /// また Login 中は中央・地方の 2 スレッドから同時に呼ばれる。</para>
-        /// <para>応答本文の抜粋には口座番号や残高が含まれ得るため、
+        /// <para>画面の抜粋には口座番号や残高が含まれ得るため、
         /// Trace は調査時のみ指定し、ログの取り扱いに注意すること。</para>
         /// </summary>
         /// <param name="handler">ログハンドラ (null で解除)</param>
@@ -884,21 +877,23 @@ namespace IpatHelperNet
 
             if (handler == null)
             {
-                // 解除時は DLL 側が排他ロックを取るため、戻った時点で実行中の呼び出しは無い
+                // 解除から戻った時点で、実行中の呼び出しは無い
                 NativeMethods.SetLogCallback(null, (int)minLevel);
                 _nativeLogCallback = null;
                 return;
             }
 
-            _nativeLogCallback = (level, message) =>
+            NativeMethods.LogCallback callback = (level, message) =>
             {
                 // message は UTF-8 の null 終端文字列。既定のマーシャリング (ANSI) では
                 // 日本語が化けるため IntPtr で受けて明示的にデコードする。
                 string text = message == IntPtr.Zero ? string.Empty : PtrToStringUtf8(message);
                 try { _logHandler?.Invoke((LogLevel)level, text); }
-                catch { /* ハンドラ側の例外をネイティブへ伝播させない */ }
+                catch { /* ハンドラの例外は無視する */ }
             };
-            NativeMethods.SetLogCallback(_nativeLogCallback, (int)minLevel);
+            NativeMethods.SetLogCallback(callback, (int)minLevel);
+            // 前のデリゲートは、登録が切り替わるまで破棄させない
+            _nativeLogCallback = callback;
         }
 
         private static string PtrToStringUtf8(IntPtr ptr)
@@ -1014,7 +1009,7 @@ namespace IpatHelperNet
         /// <para>I-PAT へログインする。中央競馬と地方競馬へ並列でログインを試みる。</para>
         /// <para>他のすべての API を呼び出す前に必ず実行すること。</para>
         /// <para>どちらか一方でも成功すれば <see cref="RETURN_VALUE.SUCCESS"/> が立つ。
-        /// 失敗した系統は <see cref="RETURN_VALUE.FAILED_CHUOU"/> /
+        /// 失敗した会場は <see cref="RETURN_VALUE.FAILED_CHUOU"/> /
         /// <see cref="RETURN_VALUE.FAILED_CHIHOU"/> で判別する。</para>
         /// <para>受付時間外・メンテナンス中は、それらと併せて
         /// <see cref="RETURN_VALUE.FAILED_OUT_OF_SERVICE"/> が立つ。この場合の即時リトライは
@@ -1039,8 +1034,8 @@ namespace IpatHelperNet
         }
 
         /// <summary>
-        /// <para>I-PAT からログアウトし、内部セッション情報・自動入金設定を初期化する。</para>
-        /// <para>サーバへの通知に失敗しても後始末は必ず行われ、本 API 自体は成功を返す。</para>
+        /// <para>I-PAT からログアウトし、ログイン状態と自動入金設定を初期化する。</para>
+        /// <para>通信に失敗した場合もログイン状態は破棄され、本 API 自体は成功を返す。</para>
         /// </summary>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint Logout()
@@ -1062,7 +1057,7 @@ namespace IpatHelperNet
         /// <param name="depositValue">入金額(円・100 円単位)</param>
         /// <param name="retryCount">
         /// <para>リトライ回数。適用されるのは<b>入金実行前の準備段階のみ</b>。</para>
-        /// <para>入金実行そのものは、応答を受信できなくてもサーバ側で成立している可能性があるため
+        /// <para>入金実行そのものは、結果を受信できなくても I-PAT 側で成立している可能性があるため
         /// 再送しない(二重入金の防止)。成否は残高への反映で判定し、確認できなければ
         /// <see cref="RETURN_VALUE.RESULT_UNKNOWN"/> を立てて失敗を返す。</para>
         /// </param>
@@ -1091,9 +1086,8 @@ namespace IpatHelperNet
         }
 
         /// <summary>
-        /// <para>当日・前日の馬券購入履歴を取得する。ネイティブ側のメモリ解放はラッパー内部で行う。</para>
-        /// <para>購入履歴は会場ごとに別のサイトが保持しているため、<b>ログイン済みの会場すべてから
-        /// 取得して連結</b>する(中央 → 地方の順)。海外の馬券は中央の履歴に含まれる。</para>
+        /// <para>当日・前日の馬券購入履歴を取得する。</para>
+        /// <para><b>ログイン済みの会場すべての履歴をまとめて</b>返す(中央 → 地方の順)。海外の馬券は中央の履歴に含まれる。</para>
         /// <para>残高・購入可能件数・当日/累計の金額は<b>合算しない</b>
         /// (中央・地方は同じ即PAT 口座を共有するため)。</para>
         /// <para>片方の会場だけ取得に失敗した場合は、取得できた分を返したうえで
@@ -1123,99 +1117,52 @@ namespace IpatHelperNet
             };
 
             uint returnValue = NativeMethods.GetPurchaseData(ref tempTicketData);
-            if ((returnValue & 1) != 1)
+            try
             {
-                NativeMethods.ReleasePurchaseData(ref tempTicketData);
-                purchaseData = new ST_PURCHASE_DATA();
-                return returnValue;
-            }
-
-            purchaseData = new ST_PURCHASE_DATA()
-            {
-                remainBetCount = tempTicketData.remainBetCount,
-                balance = tempTicketData.balance,
-                dayPurchase = tempTicketData.dayPurchase,
-                dayHaraimodosi = tempTicketData.dayHaraimodosi,
-                totalPurchase = tempTicketData.totalPurchase,
-                totalHaraimodosi = tempTicketData.totalHaraimodosi,
-                ticketCount = tempTicketData.ticketCount,
-                ticketData = new ST_TICKET_DATA[tempTicketData.ticketCount]
-            };
-
-            if (tempTicketData.ticketCount <= 0 || tempTicketData.ticketData == IntPtr.Zero)
-            {
-                purchaseData.ticketCount = 0;
-                purchaseData.ticketData = Array.Empty<ST_TICKET_DATA>();
-                NativeMethods.ReleasePurchaseData(ref tempTicketData);
-                return returnValue;
-            }
-
-            // 構造体データ格納用バッファを確保する
-            byte[] allTicketBytes = new byte[Marshal.SizeOf(typeof(ST_TICKET_DATA_INTERNAL)) * tempTicketData.ticketCount];
-
-            // IntPtrからbyte配列に変換する
-            Marshal.Copy(tempTicketData.ticketData, allTicketBytes, 0, allTicketBytes.Length);
-
-            for (int i = 0; i < tempTicketData.ticketCount; i++)
-            {
-                // 1つの構造体サイズ分のポインタを確保する
-                IntPtr tempPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(ST_TICKET_DATA_INTERNAL)));
-
-                // バイト配列から1つの構造体分のデータをコピーする
-                Marshal.Copy(allTicketBytes, i * Marshal.SizeOf(typeof(ST_TICKET_DATA_INTERNAL)), tempPtr, Marshal.SizeOf(typeof(ST_TICKET_DATA_INTERNAL)));
-
-                // ポインタを構造体に変換する
-                ST_TICKET_DATA_INTERNAL tempTicket = (ST_TICKET_DATA_INTERNAL)Marshal.PtrToStructure(tempPtr, typeof(ST_TICKET_DATA_INTERNAL));
-
-                // 使用したポインタを解放する
-                Marshal.FreeHGlobal(tempPtr);
-
-                purchaseData.ticketData[i] = new ST_TICKET_DATA()
+                if ((returnValue & (uint)RETURN_VALUE.SUCCESS) == 0)
                 {
-                    dayFlag = tempTicket.dayFlag,
-                    receiptNo = tempTicket.receiptNo,
-                    hour = tempTicket.hour,
-                    minute = tempTicket.minute,
-                    kingaku = tempTicket.kingaku,
-                    payout = tempTicket.payout,
-                    detailCount = tempTicket.detailCount,
-                    detailData = new ST_TICKET_DATA_DETAIL[tempTicket.detailCount]
+                    purchaseData = new ST_PURCHASE_DATA();
+                    return returnValue;
+                }
+
+                ST_TICKET_DATA_INTERNAL[] tickets = ReadArray<ST_TICKET_DATA_INTERNAL>(tempTicketData.ticketData, tempTicketData.ticketCount);
+
+                purchaseData = new ST_PURCHASE_DATA()
+                {
+                    remainBetCount = tempTicketData.remainBetCount,
+                    balance = tempTicketData.balance,
+                    dayPurchase = tempTicketData.dayPurchase,
+                    dayHaraimodosi = tempTicketData.dayHaraimodosi,
+                    totalPurchase = tempTicketData.totalPurchase,
+                    totalHaraimodosi = tempTicketData.totalHaraimodosi,
+                    ticketCount = (uint)tickets.Length,
+                    ticketData = new ST_TICKET_DATA[tickets.Length]
                 };
 
-                // 明細を持たない受付があっても、後続の受付は正常に返される。
-                // ここで打ち切ると以降の馬券をすべて取りこぼすため次の受付へ進む。
-                if (tempTicket.detailCount <= 0 || tempTicket.detailData == IntPtr.Zero)
+                for (int i = 0; i < tickets.Length; i++)
                 {
-                    purchaseData.ticketData[i].detailCount = 0;
-                    purchaseData.ticketData[i].detailData = Array.Empty<ST_TICKET_DATA_DETAIL>();
-                    continue;
+                    // 明細を持たない受付は空の配列になる(後続の受付は正常に返される)
+                    ST_TICKET_DATA_DETAIL[] details = ReadArray<ST_TICKET_DATA_DETAIL>(tickets[i].detailData, tickets[i].detailCount);
+
+                    purchaseData.ticketData[i] = new ST_TICKET_DATA()
+                    {
+                        dayFlag = tickets[i].dayFlag,
+                        receiptNo = tickets[i].receiptNo,
+                        hour = tickets[i].hour,
+                        minute = tickets[i].minute,
+                        kingaku = tickets[i].kingaku,
+                        payout = tickets[i].payout,
+                        detailCount = (uint)details.Length,
+                        detailData = details
+                    };
                 }
 
-                // 構造体データ格納用バッファを確保する
-                byte[] allDetailBytes = new byte[Marshal.SizeOf(typeof(ST_TICKET_DATA_DETAIL)) * tempTicket.detailCount];
-
-                // IntPtrからbyte配列に変換する
-                Marshal.Copy(tempTicket.detailData, allDetailBytes, 0, allDetailBytes.Length);
-
-                for (int j = 0; j < tempTicket.detailCount; j++)
-                {
-                    // 1つの構造体サイズ分のポインタを確保する
-                    tempPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(ST_TICKET_DATA_DETAIL)));
-
-                    // バイト配列から1つの構造体分のデータをコピーする
-                    Marshal.Copy(allDetailBytes, j * Marshal.SizeOf(typeof(ST_TICKET_DATA_DETAIL)), tempPtr, Marshal.SizeOf(typeof(ST_TICKET_DATA_DETAIL)));
-
-                    // ポインタを構造体に変換する
-                    purchaseData.ticketData[i].detailData[j] = (ST_TICKET_DATA_DETAIL)Marshal.PtrToStructure(tempPtr, typeof(ST_TICKET_DATA_DETAIL));
-
-                    // 使用したポインタを解放する
-                    Marshal.FreeHGlobal(tempPtr);
-                }
+                return returnValue;
             }
-
-            NativeMethods.ReleasePurchaseData(ref tempTicketData);
-
-            return returnValue;
+            finally
+            {
+                NativeMethods.ReleasePurchaseData(ref tempTicketData);
+            }
         }
 
         /// <summary>
@@ -1332,13 +1279,13 @@ namespace IpatHelperNet
 
         /// <summary>
         /// <para>買い目文字列から馬券購入情報を構築する。<see cref="Bet"/> の前に必ず実行すること。</para>
-        /// <para>通信もグローバル状態の参照も行わないため、他の API の通信中でも並行して呼び出せる。</para>
+        /// <para>通信は行わない。他の API の実行中でも並行して呼び出せる。</para>
         /// </summary>
         /// <param name="place">開催場</param>
         /// <param name="raceNo">レース番号(1〜14)。範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/></param>
         /// <param name="kaisaibi">
         /// 開催日。<b>日本時間の前日〜6 日後だけ</b>を指定でき、範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/>
-        /// (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)
+        /// (同じ曜日の別の開催を誤って購入するのを防ぐため)
         /// </param>
         /// <param name="houshiki">方式</param>
         /// <param name="shikibetsu">式別</param>
@@ -1373,14 +1320,14 @@ namespace IpatHelperNet
 
         /// <summary>
         /// <para>WIN5 の買い目文字列から購入情報を構築する。<see cref="BetWin5"/> の前に必ず実行すること。</para>
-        /// <para><see cref="GetBetInstance"/> と同じく内部ロックを取得しない。</para>
+        /// <para><see cref="GetBetInstance"/> と同じく通信は行わず、他の API の実行中でも並行して呼び出せる。</para>
         /// </summary>
         /// <param name="kingaku">
         /// 1 点あたりの購入金額(100 円以上 <see cref="MAX_TOTAL_AMOUNT_PER_SEND"/> 円以下、100 円単位)
         /// </param>
         /// <param name="kaisaibi">
         /// 開催日。<b>日本時間の前日〜6 日後だけ</b>を指定でき、範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/>
-        /// (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)
+        /// (同じ曜日の別の開催を誤って購入するのを防ぐため)
         /// </param>
         /// <param name="kaime">買い目文字列(<b>ちょうど 5 レース分</b>。過不足があると失敗する。馬番は 1〜18)</param>
         /// <param name="objBetData">構築された購入情報</param>
@@ -1409,8 +1356,7 @@ namespace IpatHelperNet
         /// <param name="betDataList"><see cref="GetBetInstance"/> で構築した購入情報のリスト</param>
         /// <param name="waitMiliSeconds">
         /// <para><b>分割送信の間隔(ms)。タイムアウトではない。</b>間隔が短いと購入に失敗することがある。</para>
-        /// <para>DLL 側の既定値は <see cref="DEFAULT_BET_INTERVAL"/>(500ms)だが、本ラッパーは
-        /// より余裕を持たせた <see cref="DEFAULT_BET_INTERVAL_MANAGED"/>(1000ms)を既定で渡す。</para>
+        /// <para>既定値は <see cref="DEFAULT_BET_INTERVAL_MANAGED"/>(1000ms)。</para>
         /// </param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint Bet(List<ST_BET_DATA> betDataList, ushort waitMiliSeconds = DEFAULT_BET_INTERVAL_MANAGED)
@@ -1439,15 +1385,15 @@ namespace IpatHelperNet
         /// </summary>
         public enum Win5AutoMode
         {
-            /// <summary>セレクト: 軸馬を指定し、残りはサーバが選ぶ</summary>
+            /// <summary>セレクト: 軸馬を指定し、残りは I-PAT が選ぶ</summary>
             Select = 2,
-            /// <summary>ランダム: すべてサーバが選ぶ</summary>
+            /// <summary>ランダム: すべて I-PAT が選ぶ</summary>
             Random = 3,
         }
 
         /// <summary>
         /// <para>WIN5 を「セレクト」または「ランダム」で購入する (中央競馬のみ)。</para>
-        /// <para>買い目を指定する <see cref="BetWin5"/> と違い、買い目はサーバが生成する。
+        /// <para>買い目を指定する <see cref="BetWin5"/> と違い、買い目は I-PAT が生成する。
         /// 生成された買い目はそのまま購入されるため、内容を事前に確認する手段は無い。</para>
         /// <para><b>実際に購入が行われる。</b>呼び出す前に必ず利用者の確認を取ること。</para>
         /// <para><see cref="RETURN_VALUE.RESULT_UNKNOWN"/> が立った場合は購入が成立している可能性があるため、
@@ -1456,19 +1402,19 @@ namespace IpatHelperNet
         /// <param name="mode">購入方式</param>
         /// <param name="axisUmaban">
         /// <para>セレクト時の軸馬番。5 レース分をカンマ区切りで指定する (例 "3,0,7,0,0")。
-        /// 0 のレースはサーバが選ぶ。ランダム時は無視される (null 可)。</para>
+        /// 0 のレースは I-PAT が選ぶ。ランダム時は無視される (null 可)。</para>
         /// <para><b>0(おまかせ)にできるのは 1〜4 レース。</b>次の 2 つは送信せずに
         /// <see cref="RETURN_VALUE.UNSUCCESS"/> を返す。</para>
         /// <para>・すべて 0 ("0,0,0,0,0") — ランダムと同じ指定になる。
         /// <see cref="Win5AutoMode.Random"/> を使うこと。</para>
-        /// <para>・0 が 1 つも無い ("3,7,1,5,2") — 買い目が 1 通りに決まり、依頼した点数を
-        /// サーバが生成できない。<see cref="BetWin5"/> で直接指定すること。</para>
+        /// <para>・0 が 1 つも無い ("3,7,1,5,2") — 買い目が 1 通りに決まり、指定した点数を
+        /// 生成できない。<see cref="BetWin5"/> で直接指定すること。</para>
         /// </param>
         /// <param name="betCount">生成させる点数 (1〜<see cref="MAX_WIN5_AUTO_BET_COUNT"/>)</param>
         /// <param name="kingaku">1 点あたりの購入金額 (円。100 円単位)</param>
         /// <param name="kaisaibi">
         /// 開催日。<b>日本時間の前日〜6 日後だけ</b>を指定でき、範囲外は <see cref="RETURN_VALUE.UNSUCCESS"/>
-        /// (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)
+        /// (同じ曜日の別の開催を誤って購入するのを防ぐため)
         /// </param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint BetWin5Auto(Win5AutoMode mode, string axisUmaban, uint betCount, uint kingaku, DateTime kaisaibi)
@@ -1509,10 +1455,9 @@ namespace IpatHelperNet
         /// <see cref="Shikibetsu.BRACKETQUINELLA"/> を指定すると
         /// <see cref="RETURN_VALUE.UNSUCCESS"/> になる。</para>
         /// <para><see cref="Shikibetsu.WINPLACE"/>(応援馬券)はオッズの式別ではないため指定できない。</para>
-        /// <para>ネイティブ側のメモリ解放はラッパー内部で行う。</para>
         /// </summary>
         /// <param name="place">開催場</param>
-        /// <param name="raceNo">レース番号(1〜12)</param>
+        /// <param name="raceNo">レース番号(1〜14)</param>
         /// <param name="shikibetsu">式別</param>
         /// <param name="oddsData">取得したオッズ情報</param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
@@ -1528,38 +1473,33 @@ namespace IpatHelperNet
             };
 
             uint returnValue = NativeMethods.GetOdds((ushort)place, raceNo, (byte)shikibetsu, ref tempOddsData);
-
-            oddsData = new ST_ODDS_DATA()
+            try
             {
-                place = tempOddsData.place,
-                raceNo = tempOddsData.raceNo,
-                oddsTime = tempOddsData.oddsTime != null
-                    ? Encoding.ASCII.GetString(tempOddsData.oddsTime).TrimEnd('\0')
-                    : string.Empty,
-                detailCount = tempOddsData.detailCount,
-                oddsDetail = Array.Empty<ST_ODDS_DETAIL>()
-            };
+                oddsData = new ST_ODDS_DATA()
+                {
+                    place = tempOddsData.place,
+                    raceNo = tempOddsData.raceNo,
+                    oddsTime = tempOddsData.oddsTime != null
+                        ? Encoding.ASCII.GetString(tempOddsData.oddsTime).TrimEnd('\0')
+                        : string.Empty,
+                    detailCount = tempOddsData.detailCount,
+                    oddsDetail = Array.Empty<ST_ODDS_DETAIL>()
+                };
 
-            // 取得失敗、または明細が無い場合はここで解放して戻る
-            if ((returnValue & 1) != 1 || tempOddsData.detailCount <= 0 || tempOddsData.detailData == IntPtr.Zero)
-            {
-                NativeMethods.ReleaseOddsData(ref tempOddsData);
+                // 取得失敗、または明細が無い場合
+                if ((returnValue & 1) != 1 || tempOddsData.detailCount <= 0 || tempOddsData.detailData == IntPtr.Zero)
+                {
+                    return returnValue;
+                }
+
+                oddsData.oddsDetail = ReadArray<ST_ODDS_DETAIL>(tempOddsData.detailData, tempOddsData.detailCount);
+
                 return returnValue;
             }
-
-            // ネイティブ側で確保された明細配列をマネージド配列へ複製する
-            oddsData.oddsDetail = new ST_ODDS_DETAIL[tempOddsData.detailCount];
-            int detailSize = Marshal.SizeOf(typeof(ST_ODDS_DETAIL));
-            for (int i = 0; i < tempOddsData.detailCount; i++)
+            finally
             {
-                IntPtr elementPtr = IntPtr.Add(tempOddsData.detailData, i * detailSize);
-                oddsData.oddsDetail[i] = Marshal.PtrToStructure<ST_ODDS_DETAIL>(elementPtr);
+                NativeMethods.ReleaseOddsData(ref tempOddsData);
             }
-
-            // データの複製が終わったら、取得と同時にネイティブ側のメモリを解放する
-            NativeMethods.ReleaseOddsData(ref tempOddsData);
-
-            return returnValue;
         }
 
         /// <summary>
@@ -1568,10 +1508,9 @@ namespace IpatHelperNet
         /// 取得できるのは umaban / horseName / winPopular / 単勝・複勝オッズ、および
         /// raceName / deadline / raceStatus のみで、枠番・性齢・馬体重・騎手・斤量・調教師は
         /// 0 または空文字になる。</para>
-        /// <para>ネイティブ側のメモリ解放はラッパー内部で行う。</para>
         /// </summary>
         /// <param name="place">開催場</param>
-        /// <param name="raceNo">レース番号(1〜12)</param>
+        /// <param name="raceNo">レース番号(1〜14)</param>
         /// <param name="raceCard">取得した出馬表情報</param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint GetRaceCard(Kaisai place, byte raceNo, out ST_RACECARD_DATA raceCard)
@@ -1589,69 +1528,70 @@ namespace IpatHelperNet
             };
 
             uint returnValue = NativeMethods.GetRaceCard((ushort)place, raceNo, ref tempRaceCardData);
-
-            raceCard = new ST_RACECARD_DATA()
+            try
             {
-                place = tempRaceCardData.usPlace,
-                raceNo = tempRaceCardData.ucRaceNo,
-                oddsTime = DecodeUtf8(tempRaceCardData.szOddsTime),
-                entryCount = tempRaceCardData.unEntryCount,
-                entries = Array.Empty<ST_ENTRY_DETAIL>(),
-                raceName = DecodeUtf8(tempRaceCardData.szRaceName),
-                deadline = DecodeUtf8(tempRaceCardData.szDeadline),
-                raceStatus = (RACE_STATUS)tempRaceCardData.ucRaceStatus
-            };
+                raceCard = new ST_RACECARD_DATA()
+                {
+                    place = tempRaceCardData.usPlace,
+                    raceNo = tempRaceCardData.ucRaceNo,
+                    oddsTime = DecodeUtf8(tempRaceCardData.szOddsTime),
+                    entryCount = tempRaceCardData.unEntryCount,
+                    entries = Array.Empty<ST_ENTRY_DETAIL>(),
+                    raceName = DecodeUtf8(tempRaceCardData.szRaceName),
+                    deadline = DecodeUtf8(tempRaceCardData.szDeadline),
+                    raceStatus = (RACE_STATUS)tempRaceCardData.ucRaceStatus
+                };
 
-            // 取得失敗、または明細が無い場合はここで解放して戻る
-            if ((returnValue & 1) != 1 || tempRaceCardData.unEntryCount <= 0 || tempRaceCardData.pobjEntry == IntPtr.Zero)
-            {
-                NativeMethods.ReleaseRaceCardData(ref tempRaceCardData);
+                // 取得失敗、または明細が無い場合
+                if ((returnValue & 1) != 1 || tempRaceCardData.unEntryCount <= 0 || tempRaceCardData.pobjEntry == IntPtr.Zero)
+                {
+                    return returnValue;
+                }
+
+                ST_ENTRY_DETAIL_INTERNAL[] entries = ReadArray<ST_ENTRY_DETAIL_INTERNAL>(tempRaceCardData.pobjEntry, tempRaceCardData.unEntryCount);
+                raceCard.entries = new ST_ENTRY_DETAIL[entries.Length];
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    ST_ENTRY_DETAIL_INTERNAL e = entries[i];
+
+                    raceCard.entries[i] = new ST_ENTRY_DETAIL()
+                    {
+                        wakuban = e.ucWakuban,
+                        umaban = e.ucUmaban,
+                        horseName = DecodeUtf8(e.szHorseName),
+                        sex = DecodeUtf8(e.szSex),
+                        age = e.ucAge,
+                        weightStatus = e.ucWeightStatus,
+                        weight = e.usWeight,
+                        weightDiffCode = e.ucWeightDiffCode,
+                        weightDiff = e.usWeightDiff,
+                        apprentice = e.ucApprentice,
+                        jockeyName = DecodeUtf8(e.szJockeyName),
+                        burden = e.usBurden,
+                        trainerName = DecodeUtf8(e.szTrainerName),
+                        winPopular = e.usWinPopular,
+                        winOddsStatus = e.ucWinOddsStatus,
+                        winOdds = e.unWinOdds,
+                        placeOddsStatus = e.ucPlaceOddsStatus,
+                        placeOddsLow = e.unPlaceOddsLow,
+                        placeOddsHigh = e.unPlaceOddsHigh
+                    };
+                }
+
                 return returnValue;
             }
-
-            // ネイティブ側で確保された明細配列をマネージド配列へ複製する
-            raceCard.entries = new ST_ENTRY_DETAIL[tempRaceCardData.unEntryCount];
-            int entrySize = Marshal.SizeOf(typeof(ST_ENTRY_DETAIL_INTERNAL));
-            for (int i = 0; i < tempRaceCardData.unEntryCount; i++)
+            finally
             {
-                IntPtr elementPtr = IntPtr.Add(tempRaceCardData.pobjEntry, i * entrySize);
-                ST_ENTRY_DETAIL_INTERNAL e = Marshal.PtrToStructure<ST_ENTRY_DETAIL_INTERNAL>(elementPtr);
-
-                raceCard.entries[i] = new ST_ENTRY_DETAIL()
-                {
-                    wakuban = e.ucWakuban,
-                    umaban = e.ucUmaban,
-                    horseName = DecodeUtf8(e.szHorseName),
-                    sex = DecodeUtf8(e.szSex),
-                    age = e.ucAge,
-                    weightStatus = e.ucWeightStatus,
-                    weight = e.usWeight,
-                    weightDiffCode = e.ucWeightDiffCode,
-                    weightDiff = e.usWeightDiff,
-                    apprentice = e.ucApprentice,
-                    jockeyName = DecodeUtf8(e.szJockeyName),
-                    burden = e.usBurden,
-                    trainerName = DecodeUtf8(e.szTrainerName),
-                    winPopular = e.usWinPopular,
-                    winOddsStatus = e.ucWinOddsStatus,
-                    winOdds = e.unWinOdds,
-                    placeOddsStatus = e.ucPlaceOddsStatus,
-                    placeOddsLow = e.unPlaceOddsLow,
-                    placeOddsHigh = e.unPlaceOddsHigh
-                };
+                NativeMethods.ReleaseRaceCardData(ref tempRaceCardData);
             }
-
-            // データの複製が終わったら、取得と同時にネイティブ側のメモリを解放する
-            NativeMethods.ReleaseRaceCardData(ref tempRaceCardData);
-
-            return returnValue;
         }
 
         /// <summary>
-        /// お知らせ取得処理実行
+        /// <para>I-PAT のお知らせ(重要なお知らせの本文とお知らせ一覧)を取得する。ログインが必要。</para>
+        /// <para>お知らせが無い場合は message が空文字・itemCount が 0 で成功を返す。</para>
         /// </summary>
-        /// <param name="notice">お知らせ情報(強制表示本文＋お知らせ一覧)</param>
-        /// <returns></returns>
+        /// <param name="notice">取得したお知らせ情報</param>
+        /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
         public static uint GetNotice(out ST_NOTICE_DATA notice)
         {
             ST_NOTICE_DATA_INTERNAL tempNoticeData = new()
@@ -1664,59 +1604,58 @@ namespace IpatHelperNet
             };
 
             uint returnValue = NativeMethods.GetNotice(ref tempNoticeData);
-
-            notice = new ST_NOTICE_DATA()
+            try
             {
-                message = DecodeUtf8(tempNoticeData.szMessage),
-                noticeNo = DecodeUtf8(tempNoticeData.szNoticeNo),
-                noticeType = DecodeUtf8(tempNoticeData.szNoticeType),
-                itemCount = tempNoticeData.unItemCount,
-                items = Array.Empty<ST_NOTICE_ITEM>()
-            };
+                notice = new ST_NOTICE_DATA()
+                {
+                    message = DecodeUtf8(tempNoticeData.szMessage),
+                    noticeNo = DecodeUtf8(tempNoticeData.szNoticeNo),
+                    noticeType = DecodeUtf8(tempNoticeData.szNoticeType),
+                    itemCount = tempNoticeData.unItemCount,
+                    items = Array.Empty<ST_NOTICE_ITEM>()
+                };
 
-            // 取得失敗、または一覧が無い場合はここで解放して戻る
-            if ((returnValue & 1) != 1 || tempNoticeData.unItemCount <= 0 || tempNoticeData.pobjItem == IntPtr.Zero)
-            {
-                NativeMethods.ReleaseNoticeData(ref tempNoticeData);
+                // 取得失敗、または一覧が無い場合
+                if ((returnValue & 1) != 1 || tempNoticeData.unItemCount <= 0 || tempNoticeData.pobjItem == IntPtr.Zero)
+                {
+                    return returnValue;
+                }
+
+                ST_NOTICE_ITEM_INTERNAL[] items = ReadArray<ST_NOTICE_ITEM_INTERNAL>(tempNoticeData.pobjItem, tempNoticeData.unItemCount);
+                notice.items = new ST_NOTICE_ITEM[items.Length];
+                for (int i = 0; i < items.Length; i++)
+                {
+                    ST_NOTICE_ITEM_INTERNAL it = items[i];
+
+                    notice.items[i] = new ST_NOTICE_ITEM()
+                    {
+                        title = DecodeUtf8(it.szTitle),
+                        date = DecodeUtf8(it.szDate),
+                        url = DecodeUtf8(it.szUrl),
+                        icon = DecodeUtf8(it.szIcon),
+                        color = DecodeUtf8(it.szColor)
+                    };
+                }
+
                 return returnValue;
             }
-
-            // ネイティブ側で確保された一覧配列をマネージド配列へ複製する
-            notice.items = new ST_NOTICE_ITEM[tempNoticeData.unItemCount];
-            int itemSize = Marshal.SizeOf(typeof(ST_NOTICE_ITEM_INTERNAL));
-            for (int i = 0; i < tempNoticeData.unItemCount; i++)
+            finally
             {
-                IntPtr elementPtr = IntPtr.Add(tempNoticeData.pobjItem, i * itemSize);
-                ST_NOTICE_ITEM_INTERNAL it = Marshal.PtrToStructure<ST_NOTICE_ITEM_INTERNAL>(elementPtr);
-
-                notice.items[i] = new ST_NOTICE_ITEM()
-                {
-                    title = DecodeUtf8(it.szTitle),
-                    date = DecodeUtf8(it.szDate),
-                    url = DecodeUtf8(it.szUrl),
-                    icon = DecodeUtf8(it.szIcon),
-                    color = DecodeUtf8(it.szColor)
-                };
+                NativeMethods.ReleaseNoticeData(ref tempNoticeData);
             }
-
-            // データの複製が終わったら、取得と同時にネイティブ側のメモリを解放する
-            NativeMethods.ReleaseNoticeData(ref tempNoticeData);
-
-            return returnValue;
         }
 
         /// <summary>
         /// <para>本日開催されている開催場の一覧を取得する。</para>
         /// <para>開催場ごとに、レース番号・発売締切時刻・発売状態・レース名も併せて返す。</para>
-        /// <para>ログイン済みの系統(中央・地方)と、中央にログインしていれば海外を対象とする。
-        /// <b>系統ごとに1回ずつ、最大3回の通信で全開催場が得られる</b>ため、
+        /// <para>ログイン済みの会場(中央・地方)と、中央にログインしていれば海外を対象とする。
+        /// 1回の呼び出しで全開催場が得られるため、
         /// 「どの開催場が開催中か」を調べるために <see cref="GetRaceCard"/> を
         /// 開催場の数だけ呼ぶ必要はない。</para>
-        /// <para>片方の系統だけ失敗した場合は、取得できた分を返したうえで
+        /// <para>一部だけ取得に失敗した場合は、取得できた分を返したうえで
         /// <see cref="RETURN_VALUE.FAILED_CHUOU"/> / <see cref="RETURN_VALUE.FAILED_CHIHOU"/>
         /// を立てる(<see cref="RETURN_VALUE.SUCCESS"/> と同時に立つ)。</para>
         /// <para>開催が1つも無い場合は kaisaiCount が 0 で成功を返す。</para>
-        /// <para>ネイティブ側のメモリ解放はラッパー内部で行う。</para>
         /// </summary>
         /// <param name="kaisaiData">取得した開催場一覧</param>
         /// <returns><see cref="RETURN_VALUE"/> のビットフラグ</returns>
@@ -1729,68 +1668,57 @@ namespace IpatHelperNet
             };
 
             uint returnValue = NativeMethods.GetKaisaiList(ref tempKaisaiData);
-
-            kaisaiData = new ST_KAISAI_DATA()
+            try
             {
-                kaisaiCount = tempKaisaiData.unKaisaiCount,
-                kaisai = Array.Empty<ST_KAISAI_ITEM>()
-            };
-
-            // 取得失敗、または開催が無い場合はここで解放して戻る
-            if ((returnValue & 1) != 1 || tempKaisaiData.unKaisaiCount <= 0 || tempKaisaiData.pobjKaisai == IntPtr.Zero)
-            {
-                kaisaiData.kaisaiCount = 0;
-                NativeMethods.ReleaseKaisaiData(ref tempKaisaiData);
-                return returnValue;
-            }
-
-            // ネイティブ側で確保された配列をマネージド配列へ複製する
-            kaisaiData.kaisai = new ST_KAISAI_ITEM[tempKaisaiData.unKaisaiCount];
-            int itemSize = Marshal.SizeOf(typeof(ST_KAISAI_ITEM_INTERNAL));
-            int raceSize = Marshal.SizeOf(typeof(ST_KAISAI_RACE_INTERNAL));
-            for (int i = 0; i < tempKaisaiData.unKaisaiCount; i++)
-            {
-                IntPtr itemPtr = IntPtr.Add(tempKaisaiData.pobjKaisai, i * itemSize);
-                ST_KAISAI_ITEM_INTERNAL it = Marshal.PtrToStructure<ST_KAISAI_ITEM_INTERNAL>(itemPtr);
-
-                var races = Array.Empty<ST_KAISAI_RACE>();
-                if (it.unRaceCount > 0 && it.pobjRace != IntPtr.Zero)
+                kaisaiData = new ST_KAISAI_DATA()
                 {
-                    races = new ST_KAISAI_RACE[it.unRaceCount];
-                    for (int r = 0; r < it.unRaceCount; r++)
-                    {
-                        IntPtr racePtr = IntPtr.Add(it.pobjRace, r * raceSize);
-                        ST_KAISAI_RACE_INTERNAL rc = Marshal.PtrToStructure<ST_KAISAI_RACE_INTERNAL>(racePtr);
+                    kaisaiCount = tempKaisaiData.unKaisaiCount,
+                    kaisai = Array.Empty<ST_KAISAI_ITEM>()
+                };
 
-                        races[r] = new ST_KAISAI_RACE()
-                        {
-                            raceNo = rc.ucRaceNo,
-                            raceStatus = (RACE_STATUS)rc.ucRaceStatus,
-                            deadline = DecodeUtf8(rc.szDeadline),
-                            raceName = DecodeUtf8(rc.szRaceName)
-                        };
-                    }
+                // 取得失敗、または開催が無い場合
+                if ((returnValue & 1) != 1 || tempKaisaiData.unKaisaiCount <= 0 || tempKaisaiData.pobjKaisai == IntPtr.Zero)
+                {
+                    kaisaiData.kaisaiCount = 0;
+                    return returnValue;
                 }
 
-                kaisaiData.kaisai[i] = new ST_KAISAI_ITEM()
+                ST_KAISAI_ITEM_INTERNAL[] items = ReadArray<ST_KAISAI_ITEM_INTERNAL>(tempKaisaiData.pobjKaisai, tempKaisaiData.unKaisaiCount);
+                kaisaiData.kaisai = new ST_KAISAI_ITEM[items.Length];
+                for (int i = 0; i < items.Length; i++)
                 {
-                    place = (Kaisai)it.usPlace,
-                    raceCount = (uint)races.Length,
-                    races = races
-                };
+                    ST_KAISAI_RACE_INTERNAL[] sourceRaces = ReadArray<ST_KAISAI_RACE_INTERNAL>(items[i].pobjRace, items[i].unRaceCount);
+                    ST_KAISAI_RACE[] races = new ST_KAISAI_RACE[sourceRaces.Length];
+                    for (int r = 0; r < races.Length; r++)
+                    {
+                        races[r] = new ST_KAISAI_RACE()
+                        {
+                            raceNo = sourceRaces[r].ucRaceNo,
+                            raceStatus = (RACE_STATUS)sourceRaces[r].ucRaceStatus,
+                            deadline = DecodeUtf8(sourceRaces[r].szDeadline),
+                            raceName = DecodeUtf8(sourceRaces[r].szRaceName)
+                        };
+                    }
+
+                    kaisaiData.kaisai[i] = new ST_KAISAI_ITEM()
+                    {
+                        place = (Kaisai)items[i].usPlace,
+                        raceCount = (uint)races.Length,
+                        races = races
+                    };
+                }
+
+                return returnValue;
             }
-
-            // データの複製が終わったら、取得と同時にネイティブ側のメモリを解放する
-            NativeMethods.ReleaseKaisaiData(ref tempKaisaiData);
-
-            return returnValue;
+            finally
+            {
+                NativeMethods.ReleaseKaisaiData(ref tempKaisaiData);
+            }
         }
 
         /// <summary>
         /// <para>文字列を UTF-8 の null 終端バイト列へ変換する。</para>
-        /// <para>DLL 側は <c>const char[]</c> を null 終端として読むが、
-        /// byte 配列のマーシャリングは終端を付けないため、ここで明示的に付ける。
-        /// (付けないと DLL が確保領域の外まで読み進める。)</para>
+        /// <para>byte 配列のマーシャリングは終端を付けないため、ここで明示的に付ける。</para>
         /// </summary>
         private static byte[] ToNullTerminatedUtf8(string value)
         {
@@ -1801,6 +1729,25 @@ namespace IpatHelperNet
             Encoding.UTF8.GetBytes(value, 0, value.Length, buffer, 0);
             buffer[byteCount] = 0;
             return buffer;
+        }
+
+        /// <summary>
+        /// DLL が返した配列を、解放後も使えるマネージド配列へ複製する
+        /// </summary>
+        private static T[] ReadArray<T>(IntPtr source, uint count) where T : struct
+        {
+            if (source == IntPtr.Zero || count == 0)
+            {
+                return Array.Empty<T>();
+            }
+
+            T[] elements = new T[count];
+            int size = Marshal.SizeOf<T>();
+            for (int i = 0; i < elements.Length; i++)
+            {
+                elements[i] = Marshal.PtrToStructure<T>(IntPtr.Add(source, i * size));
+            }
+            return elements;
         }
 
         /// <summary>
